@@ -23,6 +23,8 @@ const MODEL = "D:\\Zihan\\VoiceNote\\models\\large-v3";
 const FUNASR_MODEL = "D:\\Zihan\\VoiceNote\\models\\Fun-ASR-Nano-2512";
 const DIARIZE = "D:\\Zihan\\VoiceNote\\meeting\\diarize.py";
 const EMBED_MODEL = "D:\\Zihan\\VoiceNote\\models\\campplus_zh.onnx";
+const MINUTES = "D:\\Zihan\\VoiceNote\\meeting\\minutes.py";
+const MEETING_HOME = "D:\\Zihan\\2026项目文件\\Meeting";
 const MEETING_ROOT = "D:\\Zihan\\2026项目文件\\Meeting\\_录音";
 const CUDA_BINS = [
   "D:\\Zihan\\VoiceNote\\venv\\Lib\\site-packages\\nvidia\\cublas\\bin",
@@ -144,6 +146,34 @@ function persistTranscript() {
     writeFileSync(path.join(S.dir, "transcript.txt"), txt + (txt ? "\n" : ""), "utf8");
     writeFileSync(path.join(S.dir, "transcript.json"), JSON.stringify(S.segments, null, 2), "utf8");
   } catch { /* ignore */ }
+}
+
+function runMinutes(body) {
+  return new Promise((resolve, reject) => {
+    if (!S.dir) return reject(new Error("no recording session"));
+    if (!existsSync(MINUTES)) return reject(new Error("minutes.py missing"));
+    const args = [MINUTES, "--dir", S.dir, "--project", body.project || "未命名", "--root", MEETING_HOME];
+    if (body.industry) args.push("--industry", body.industry);
+    if (body.people) args.push("--people", body.people);
+    const child = spawn(PY, args, { env: ENV, windowsHide: true });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => { out += String(d); });
+    child.stderr.on("data", (d) => { err += String(d); });
+    const timer = setTimeout(() => { child.kill(); reject(new Error("minutes timeout")); }, 600000);
+    child.on("exit", (code) => {
+      clearTimeout(timer);
+      const line = out.trim().split("\n").filter(Boolean).pop();
+      try {
+        const parsed = JSON.parse(line);
+        if (parsed.event === "done") resolve(parsed);
+        else reject(new Error(parsed.error || "minutes failed"));
+      } catch {
+        reject(new Error(err.trim().slice(-500) || `minutes exited ${code}`));
+      }
+    });
+    child.on("error", (e) => { clearTimeout(timer); reject(e); });
+  });
 }
 
 function runDiarize() {
@@ -290,6 +320,10 @@ export function apply(ctx) {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const format = url.searchParams.get("format") || "json";
     sendJson(res, 200, { dir: S.dir, text: format === "txt" ? textOf(S.segments) : undefined, segments: format === "json" ? S.segments : undefined });
+  });
+  register(`${BASE}/minutes`, async (req, res, body) => {
+    const result = await runMinutes(body);
+    sendJson(res, 200, result);
   });
   register(`${BASE}/sessions`, async (req, res) => {
     mkdirSync(MEETING_ROOT, { recursive: true });

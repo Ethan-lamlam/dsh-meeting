@@ -28,6 +28,11 @@ window.__ModuleLoader__.load({
       const [engine, setEngine] = React.useState("whisper");
       const [busy, setBusy] = React.useState(false);
       const [copied, setCopied] = React.useState(false);
+      const [showForm, setShowForm] = React.useState(false);
+      const [form, setForm] = React.useState({ project: "", industry: "", people: "" });
+      const [minutesBusy, setMinutesBusy] = React.useState(false);
+      const [minutesError, setMinutesError] = React.useState("");
+      const [minutesResult, setMinutesResult] = React.useState(null);
       const [error, setError] = React.useState("");
       const listRef = React.useRef(null);
 
@@ -75,10 +80,36 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const submitMinutes = async () => {
+        if (minutesBusy || !form.project.trim()) return;
+        setMinutesBusy(true);
+        setMinutesError("");
+        setMinutesResult(null);
+        try {
+          const res = await fetch(`${API}/minutes`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(form),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          setMinutesResult(data);
+        } catch (e) {
+          setMinutesError(String((e && e.message) || e));
+        } finally {
+          setMinutesBusy(false);
+        }
+      };
+
       const recording = status.state === "recording";
       const starting = status.state === "starting";
       const stopping = status.state === "stopping";
       const segments = status.segments || [];
+      const inputStyle = {
+        height: "24px", padding: "0 8px", borderRadius: "6px",
+        border: "1px solid var(--dsw-alias-border-secondary, rgba(127,127,127,0.3))",
+        background: "transparent", color: "inherit", font: "inherit", fontSize: "12px", outline: "none",
+      };
 
       const btn = (label, onClick, opts = {}) =>
         h("button", {
@@ -115,7 +146,10 @@ window.__ModuleLoader__.load({
           h("span", { style: { flex: 1 } }),
           recording
             ? btn("停止", () => act("stop"), { danger: true, disabled: stopping })
-            : btn("开始录音", () => act("start"), { primary: true, disabled: starting || stopping }),
+            : h(React.Fragment, null,
+                btn("开始录音", () => act("start"), { primary: true, disabled: starting || stopping }),
+                status.dir ? btn("生成纪要", () => setShowForm((v) => !v), { disabled: minutesBusy }) : null,
+              ),
         ),
 
         // source selector
@@ -154,6 +188,31 @@ window.__ModuleLoader__.load({
               },
             }, label)),
         ),
+
+        showForm
+          ? h("div", { style: { display: "flex", flexDirection: "column", gap: "6px", padding: "6px 8px", borderBottom: "1px solid var(--dsw-alias-border-secondary, rgba(127,127,127,0.2))" } },
+              h("input", { placeholder: "项目名称（必填）", value: form.project, onChange: (e) => setForm({ ...form, project: e.target.value }), style: inputStyle }),
+              h("input", { placeholder: "行业（可空）", value: form.industry, onChange: (e) => setForm({ ...form, industry: e.target.value }), style: inputStyle }),
+              h("input", { placeholder: "交流人（可空，用、分隔）", value: form.people, onChange: (e) => setForm({ ...form, people: e.target.value }), style: inputStyle }),
+              h("div", { style: { display: "flex", alignItems: "center", gap: "6px" } },
+                h("button", {
+                  type: "button",
+                  disabled: minutesBusy || !form.project.trim(),
+                  onClick: submitMinutes,
+                  style: {
+                    height: "26px", padding: "0 10px", borderRadius: "7px", border: "1px solid var(--dsw-alias-state-business-primary, #3b6ef6)",
+                    background: "var(--dsw-alias-state-business-primary, #3b6ef6)", color: "#fff", font: "inherit", fontSize: "12px",
+                    cursor: minutesBusy || !form.project.trim() ? "default" : "pointer", opacity: minutesBusy || !form.project.trim() ? 0.6 : 1,
+                  },
+                }, minutesBusy ? "生成中…（约 1 分钟）" : "开始生成"),
+                minutesError ? h("span", { style: { color: "#d64545", fontSize: "11px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, minutesError) : null,
+              ),
+              minutesResult
+                ? h("div", { style: { fontSize: "11px", color: "var(--dsw-alias-label-secondary, #888)", wordBreak: "break-all" } },
+                    "已生成：" + minutesResult.dir + "（" + minutesResult.qa + " / " + minutesResult.struct + "）")
+                : null,
+            )
+          : null,
 
         // transcript
         h("div", {
