@@ -69,9 +69,9 @@ def main() -> int:
             segments, info = model.transcribe(
                 req["wav"],
                 language=args.language,
-                vad_filter=True,
+                vad_filter=False,
                 vad_parameters={"min_silence_duration_ms": 300},
-                beam_size=5,
+                beam_size=1,
                 condition_on_previous_text=False,
                 no_speech_threshold=0.6,
                 log_prob_threshold=-1.0,

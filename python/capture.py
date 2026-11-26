@@ -24,7 +24,7 @@ SR = 16000
 FRAME = 320            # 20 ms
 PREROLL = 15           # 300 ms
 START_FRAMES = 3       # 60 ms of speech starts an utterance
-END_SILENCE = 25       # 500 ms of silence closes it
+END_SILENCE = 15       # 300 ms of silence closes it
 MAX_UTT = 30.0
 MIN_UTT = 0.35
 
@@ -157,30 +157,44 @@ def main() -> int:
     def mic_loop():
         try:
             import sounddevice as sd
-
-            def cb(indata, frames, t, status):
-                if status:
-                    emit(event="warn", track="mic", status=str(status))
-                writers["mic"].feed(indata.reshape(-1))
-
-            with sd.InputStream(samplerate=SR, channels=1, dtype="float32", blocksize=FRAME, callback=cb):
-                while not stop.is_set():
-                    time.sleep(0.1)
         except Exception as exc:  # noqa: BLE001
             emit(event="error", track="mic", error=str(exc))
+            return
+        while not stop.is_set():
+            if paused.is_set():
+                time.sleep(0.15)
+                continue
+            try:
+                with sd.InputStream(samplerate=SR, channels=1, dtype="float32", blocksize=FRAME) as stream:
+                    while not stop.is_set() and not paused.is_set():
+                        data, overflowed = stream.read(FRAME)
+                        if overflowed:
+                            emit(event="warn", track="mic", status="overflow")
+                        writers["mic"].feed(data.reshape(-1))
+            except Exception as exc:  # noqa: BLE001
+                emit(event="error", track="mic", error=str(exc))
+                time.sleep(0.5)
 
     def system_loop():
         try:
             import soundcard as sc
-
-            speaker = sc.default_speaker()
-            mic = sc.get_microphone(str(speaker.name), include_loopback=True)
-            with mic.recorder(samplerate=SR, channels=1, blocksize=FRAME) as rec:
-                while not stop.is_set():
-                    data = rec.record(numframes=FRAME).reshape(-1).astype(np.float32)
-                    writers["system"].feed(data)
         except Exception as exc:  # noqa: BLE001
             emit(event="error", track="system", error=str(exc))
+            return
+        while not stop.is_set():
+            if paused.is_set():
+                time.sleep(0.15)
+                continue
+            try:
+                speaker = sc.default_speaker()
+                loop = sc.get_microphone(str(speaker.name), include_loopback=True)
+                with loop.recorder(samplerate=SR, channels=1, blocksize=FRAME) as rec:
+                    while not stop.is_set() and not paused.is_set():
+                        data = rec.record(numframes=FRAME).reshape(-1).astype(np.float32)
+                        writers["system"].feed(data)
+            except Exception as exc:  # noqa: BLE001
+                emit(event="error", track="system", error=str(exc))
+                time.sleep(0.5)
 
     if args.source in ("both", "mic"):
         writers["mic"] = Segmenter(os.path.join(args.dir, "mic"), "mic", paused)

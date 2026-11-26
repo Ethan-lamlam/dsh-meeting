@@ -60,7 +60,8 @@ let S = {
 };
 
 function snapshot() {
-  const elapsed = S.startedAt ? Math.round((Date.now() - S.startedAt) / 1000) : 0;
+  const pauseExtra = (S.pausedMs || 0) + (S.pausedAt ? Date.now() - S.pausedAt : 0);
+  const elapsed = S.startedAt ? Math.max(0, Math.round((Date.now() - S.startedAt - pauseExtra) / 1000)) : 0;
   return {
     state: S.state,
     dir: S.dir,
@@ -315,7 +316,7 @@ async function stop() {
 
 async function start(source, engine) {
   if (S.state === "recording" || S.state === "starting") throw new Error(`already ${S.state}`);
-  S = { state: "starting", dir: null, startedAt: Date.now(), tracks: [], segments: [], seen: new Set(), pending: new Map(), seq: 0, capture: null, worker: null, workerWarm: false, poller: null, error: null, device: null, importTotal: 0 };
+  S = { state: "starting", dir: null, startedAt: Date.now(), pausedMs: 0, pausedAt: null, tracks: [], segments: [], seen: new Set(), pending: new Map(), seq: 0, capture: null, worker: null, workerWarm: false, poller: null, error: null, device: null, importTotal: 0 };
   const dir = path.join(MEETING_ROOT, stamp());
   mkdirSync(dir, { recursive: true });
   S.dir = dir;
@@ -336,7 +337,7 @@ async function start(source, engine) {
   await new Promise((r) => setTimeout(r, 1500));
   if (!S.tracks.length) S.tracks = source === "mic" ? ["mic"] : source === "system" ? ["system"] : ["mic", "system"];
   S.worker = startWorker(engine || "whisper");
-  S.poller = setInterval(scanChunks, 1000);
+  S.poller = setInterval(scanChunks, 300);
   S.state = "recording";
   return snapshot();
 }
@@ -344,11 +345,17 @@ async function start(source, engine) {
 function setPaused(paused) {
   if (S.state !== "recording") throw new Error(`not recording: ${S.state}`);
   const file = path.join(S.dir, ".pause");
-  if (paused) writeFileSync(file, "pause");
-  else {
+  if (paused) {
+    writeFileSync(file, "pause");
+    if (!S.pausedAt) S.pausedAt = Date.now();
+  } else {
     try {
       unlinkSync(file);
     } catch { /* ignore */ }
+    if (S.pausedAt) {
+      S.pausedMs = (S.pausedMs || 0) + (Date.now() - S.pausedAt);
+      S.pausedAt = null;
+    }
   }
   return snapshot();
 }
