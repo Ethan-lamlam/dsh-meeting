@@ -160,7 +160,7 @@ window.__ModuleLoader__.load({
             ? btn("停止", () => act("stop"), { danger: true, disabled: stopping })
             : h(React.Fragment, null,
                 btn("开始录音", () => act("start"), { primary: true, disabled: starting || stopping }),
-                status.dir ? btn("生成纪要", () => setShowForm((v) => !v), { disabled: minutesBusy }) : null,
+                btn("生成纪要", () => setShowForm((v) => !v), { disabled: minutesBusy }),
               ),
         ),
 

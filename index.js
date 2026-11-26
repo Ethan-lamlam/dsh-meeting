@@ -25,6 +25,7 @@ const DIARIZE = "D:\\Zihan\\VoiceNote\\meeting\\diarize.py";
 const EMBED_MODEL = "D:\\Zihan\\VoiceNote\\models\\campplus_zh.onnx";
 const MINUTES = "D:\\Zihan\\VoiceNote\\meeting\\minutes.py";
 const MEETING_HOME = "D:\\Zihan\\2026项目文件\\Meeting";
+const RECORDINGS = path.join(MEETING_HOME, "_录音");
 const MEETING_ROOT = "D:\\Zihan\\2026项目文件\\Meeting\\_录音";
 const CUDA_BINS = [
   "D:\\Zihan\\VoiceNote\\venv\\Lib\\site-packages\\nvidia\\cublas\\bin",
@@ -65,6 +66,7 @@ function snapshot() {
     device: S.device,
     engine: S.engine,
     funasr: existsSync(FUNASR_WORKER) && existsSync(FUNASR_MODEL),
+    latest: latestSession(),
     segmentCount: S.segments.length,
     segments: S.segments.slice(-80),
     error: S.error,
@@ -148,11 +150,26 @@ function persistTranscript() {
   } catch { /* ignore */ }
 }
 
-function runMinutes(body) {
+function latestSession() {
+  try {
+    if (!existsSync(RECORDINGS)) return null;
+    const dirs = readdirSync(RECORDINGS, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => path.join(RECORDINGS, d.name))
+      .filter((dir) => existsSync(path.join(dir, "transcript.txt")))
+      .sort((a, b) => (a < b ? 1 : -1));
+    return dirs[0] || null;
+  } catch {
+    return null;
+  }
+}
+
+function runMinutes(body, dirOverride) {
   return new Promise((resolve, reject) => {
-    if (!S.dir) return reject(new Error("no recording session"));
+    const sessionDir = dirOverride || S.dir || latestSession();
+    if (!sessionDir) return reject(new Error("还没有任何录音"));
     if (!existsSync(MINUTES)) return reject(new Error("minutes.py missing"));
-    const args = [MINUTES, "--dir", S.dir, "--project", body.project || "未命名", "--root", MEETING_HOME];
+    const args = [MINUTES, "--dir", sessionDir, "--project", body.project || "未命名", "--root", MEETING_HOME];
     if (body.industry) args.push("--industry", body.industry);
     if (body.people) args.push("--people", body.people);
     const child = spawn(PY, args, { env: ENV, windowsHide: true });
@@ -322,7 +339,7 @@ export function apply(ctx) {
     sendJson(res, 200, { dir: S.dir, text: format === "txt" ? textOf(S.segments) : undefined, segments: format === "json" ? S.segments : undefined });
   });
   register(`${BASE}/minutes`, async (req, res, body) => {
-    const result = await runMinutes(body);
+    const result = await runMinutes(body, body.dir);
     sendJson(res, 200, result);
   });
   register(`${BASE}/sessions`, async (req, res) => {
