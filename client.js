@@ -22,6 +22,18 @@ window.__ModuleLoader__.load({
       return `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
     };
 
+    async function readJson(res) {
+      const text = await res.text();
+      if (!text) {
+        throw new Error(`HTTP ${res.status}：服务端未返回内容，通常是宿主端插件还没重启加载`);
+      }
+      try {
+        return JSON.parse(text);
+      } catch {
+        throw new Error(`HTTP ${res.status}：返回内容不是 JSON（${text.slice(0, 120)}）`);
+      }
+    }
+
     function MeetingPane() {
       const [status, setStatus] = React.useState({ state: "idle", segments: [] });
       const [source, setSource] = React.useState("both");
@@ -41,7 +53,7 @@ window.__ModuleLoader__.load({
         const load = async () => {
           try {
             const res = await fetch(`${API}/status`);
-            const data = await res.json();
+            const data = await readJson(res);
             if (alive) setStatus(data || { state: "idle", segments: [] });
           } catch (e) {
             if (alive) setError(String((e && e.message) || e));
@@ -70,7 +82,7 @@ window.__ModuleLoader__.load({
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ source, engine }),
           });
-          const data = await res.json();
+          const data = await readJson(res);
           if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
           setStatus(data);
         } catch (e) {
@@ -91,7 +103,7 @@ window.__ModuleLoader__.load({
             headers: { "content-type": "application/json" },
             body: JSON.stringify(form),
           });
-          const data = await res.json();
+          const data = await readJson(res);
           if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
           setMinutesResult(data);
         } catch (e) {
