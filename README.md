@@ -10,8 +10,8 @@ DeepSeek Harness 右侧栏的**本地会议录音 + 近实时转写**插件：�
   - `Whisper large-v3`（faster-whisper，int8_float16）：加载快，延迟低
   - `Fun-ASR-Nano`（0.8B，fp16）：中文更准，首次加载约 60 秒
 - **声纹聚类**：CAM++ 向量 + 余弦相似度阈值聚类，同屋多人自动分成「说话人1/2/…」
-- **转写落盘**：`Meeting\_录音\<时间>\`，分轨 wav + `transcript.txt/json`
-- **给 Agent 用的工具**：`meeting_list` / `meeting_transcript`，配合会议纪要 skill 直接生成纪要
+- **暂停 / 继续**：录音中可暂停，暂停期间不收音、不入库\n- **导入录音**：把手机上录好的 m4a/mp3/wav 传进来，自动分句转写（首次启动预热 Fun-ASR，免等 60 秒）\n- **转写落盘**：`Meeting\_录音\<时间>\`，分轨 wav + `transcript.txt/json`
+- **历史录音**：生成纪要时可选任意一次历史录音，不限最近一次\n- **给 Agent 用的工具**：`meeting_list` / `meeting_transcript`，配合会议纪要 skill 直接生成纪要
 
 ## 安装
 

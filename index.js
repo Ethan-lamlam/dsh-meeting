@@ -6,10 +6,11 @@
  * disk. Same-origin routes under /meeting/api/*.
  */
 
-import { promises as fs, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { promises as fs, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import readline from "node:readline";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
 export const name = "meeting";
@@ -26,6 +27,7 @@ const FUNASR_MODEL = "D:\\Zihan\\VoiceNote\\models\\Fun-ASR-Nano-2512";
 const DIARIZE = path.join(HERE, "python", "diarize.py");
 const EMBED_MODEL = "D:\\Zihan\\VoiceNote\\models\\campplus_zh.onnx";
 const MINUTES = path.join(HERE, "python", "minutes.py");
+const IMPORT = path.join(HERE, "python", "import_audio.py");
 const MEETING_HOME = "D:\\Zihan\\2026项目文件\\Meeting";
 const RECORDINGS = path.join(MEETING_HOME, "_录音");
 const MEETING_ROOT = "D:\\Zihan\\2026项目文件\\Meeting\\_录音";
@@ -67,6 +69,8 @@ function snapshot() {
     tracks: S.tracks,
     device: S.device,
     engine: S.engine,
+    paused: S.dir ? existsSync(path.join(S.dir, ".pause")) : false,
+    importTotal: S.importTotal || 0,
     funasr: existsSync(FUNASR_WORKER) && existsSync(FUNASR_MODEL),
     latest: latestSession(),
     segmentCount: S.segments.length,
@@ -100,11 +104,13 @@ function textOf(segs) {
     .join("\n");
 }
 
-function startWorker(engine = "whisper") {
+let WARM = null;
+
+function spawnWorker(engine, warm) {
   const useFunasr = engine === "funasr" && existsSync(FUNASR_WORKER) && existsSync(FUNASR_MODEL);
   const script = useFunasr ? FUNASR_WORKER : WORKER;
   const modelDir = useFunasr ? FUNASR_MODEL : MODEL;
-  S.engine = useFunasr ? "funasr" : "whisper";
+  if (!warm) S.engine = useFunasr ? "funasr" : "whisper";
   const child = spawn(PY, [script, "--model", modelDir, "--device", "cuda"], { env: ENV, windowsHide: true });
   const rl = readline.createInterface({ input: child.stdout });
   rl.on("line", (line) => {
@@ -115,11 +121,15 @@ function startWorker(engine = "whisper") {
       return;
     }
     if (msg.event === "ready") {
-      S.device = msg.device;
+      if (warm) {
+        if (WARM && WARM.child === child) WARM.ready = true;
+      } else {
+        S.device = msg.device;
+      }
       return;
     }
     if (msg.event === "error") {
-      S.error = msg.error;
+      if (!warm) S.error = msg.error;
       return;
     }
     const meta = S.pending.get(msg.id);
@@ -132,14 +142,31 @@ function startWorker(engine = "whisper") {
   });
   child.stderr.on("data", (d) => {
     const text = String(d).trim();
-    if (text) S.error = text.split("\n").slice(-1)[0];
+    if (text && !warm) S.error = text.split("\n").slice(-1)[0];
   });
   child.on("exit", (code) => {
+    if (warm) {
+      if (WARM && WARM.child === child) WARM = null;
+      return;
+    }
     if (S.state === "recording" || S.state === "stopping") {
       S.state = "error";
       S.error = `asr worker exited ${code}`;
     }
   });
+  if (warm) WARM = { child, ready: false, engine: useFunasr ? "funasr" : "whisper" };
+  return child;
+}
+
+function startWorker(engine) {
+  if (engine === "funasr" && WARM && WARM.child.exitCode === null) {
+    S.worker = WARM.child;
+    S.workerWarm = true;
+    S.engine = "funasr";
+    return WARM.child;
+  }
+  const child = spawnWorker(engine, false);
+  S.workerWarm = false;
   return child;
 }
 
@@ -273,11 +300,12 @@ async function stop() {
     S.segments = JSON.parse(readFileSync(path.join(S.dir, "transcript.json"), "utf8"));
     persistTranscript();
   } catch { /* keep in-memory segments */ }
-  if (S.worker) {
+  if (S.worker && !S.workerWarm) {
+    const w = S.worker;
     try {
-      S.worker.stdin.write('{"cmd":"quit"}\n');
+      w.stdin.write('{"cmd":"quit"}\n');
     } catch { /* ignore */ }
-    setTimeout(() => S.worker && S.worker.kill(), 1500);
+    setTimeout(() => w.kill(), 1500);
   }
   if (S.poller) clearInterval(S.poller);
   S.poller = null;
@@ -287,7 +315,7 @@ async function stop() {
 
 async function start(source, engine) {
   if (S.state === "recording" || S.state === "starting") throw new Error(`already ${S.state}`);
-  S = { state: "starting", dir: null, startedAt: Date.now(), tracks: [], segments: [], seen: new Set(), pending: new Map(), seq: 0, capture: null, worker: null, poller: null, error: null, device: null };
+  S = { state: "starting", dir: null, startedAt: Date.now(), tracks: [], segments: [], seen: new Set(), pending: new Map(), seq: 0, capture: null, worker: null, workerWarm: false, poller: null, error: null, device: null, importTotal: 0 };
   const dir = path.join(MEETING_ROOT, stamp());
   mkdirSync(dir, { recursive: true });
   S.dir = dir;
@@ -313,6 +341,94 @@ async function start(source, engine) {
   return snapshot();
 }
 
+function setPaused(paused) {
+  if (S.state !== "recording") throw new Error(`not recording: ${S.state}`);
+  const file = path.join(S.dir, ".pause");
+  if (paused) writeFileSync(file, "pause");
+  else {
+    try {
+      unlinkSync(file);
+    } catch { /* ignore */ }
+  }
+  return snapshot();
+}
+
+async function importFile(tmpPath, origName, engine) {
+  if (["recording", "starting", "stopping", "importing"].includes(S.state)) throw new Error(`busy: ${S.state}`);
+  S = { state: "importing", dir: null, startedAt: Date.now(), tracks: ["mic"], segments: [], seen: new Set(), pending: new Map(), seq: 0, capture: null, worker: null, poller: null, error: null, device: null, importTotal: 0 };
+  const dir = path.join(RECORDINGS, "导入 " + stamp());
+  mkdirSync(dir, { recursive: true });
+  S.dir = dir;
+  const src = path.join(dir, "source" + (path.extname(origName || "") || ".bin"));
+  try {
+    renameSync(tmpPath, src);
+  } catch {
+    writeFileSync(src, readFileSync(tmpPath));
+  }
+  S.sourceFile = src;
+  S.worker = startWorker(engine || "whisper");
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      S.state = "error";
+      S.error = String(error?.message ?? error);
+      reject(error);
+    };
+    S.worker?.once("exit", (code) => fail(new Error(`asr worker exited ${code}`)));
+    const imp = spawn(PY, [IMPORT, "--file", src, "--dir", dir], { env: ENV, windowsHide: true });
+    S.capture = imp;
+    const rl = readline.createInterface({ input: imp.stdout });
+    rl.on("line", (line) => {
+      let ev;
+      try {
+        ev = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (ev.event === "started" && Array.isArray(ev.tracks)) S.tracks = ev.tracks;
+      else if (ev.event === "chunk") {
+        S.importTotal += 1;
+        submitChunk("mic", path.join(dir, "mic", ev.file), ev.offset);
+      } else if (ev.event === "error") {
+        S.error = ev.error;
+      }
+    });
+    imp.stderr.on("data", (d) => {
+      const t = String(d).trim();
+      if (t) S.error = t.split("\n").slice(-1)[0];
+    });
+    imp.on("error", fail);
+    imp.on("exit", async () => {
+      try {
+        const deadline = Date.now() + 900000;
+        while (S.pending.size > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 300));
+        if (S.pending.size > 0) throw new Error("transcription timeout");
+        persistTranscript();
+        await runDiarize();
+        try {
+          S.segments = JSON.parse(readFileSync(path.join(dir, "transcript.json"), "utf8"));
+          persistTranscript();
+        } catch { /* ignore */ }
+        if (S.worker && !S.workerWarm) {
+          const w = S.worker;
+          try { w.stdin.write('{"cmd":"quit"}\n'); } catch { /* ignore */ }
+          setTimeout(() => w.kill(), 1500);
+        }
+        if (settled) return;
+        settled = true;
+        S.state = "done";
+        S.error = null;
+        resolve(snapshot());
+      } catch (error) {
+        fail(error);
+      }
+    });
+  });
+}
+
 export function apply(ctx) {
   const register = (p, fn) => {
     try {
@@ -336,6 +452,7 @@ export function apply(ctx) {
   register(`${BASE}/status`, (req, res) => sendJson(res, 200, snapshot()));
   register(`${BASE}/start`, async (req, res, body) => sendJson(res, 200, await start(body.source, body.engine)));
   register(`${BASE}/stop`, async (req, res) => sendJson(res, 200, await stop()));
+  register(`${BASE}/pause`, async (req, res, body) => sendJson(res, 200, setPaused(Boolean(body.paused))));
   register(`${BASE}/transcript`, (req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const format = url.searchParams.get("format") || "json";
@@ -353,8 +470,18 @@ export function apply(ctx) {
   });
   register(`${BASE}/sessions`, async (req, res) => {
     mkdirSync(MEETING_ROOT, { recursive: true });
-    const dirs = readdirSync(MEETING_ROOT, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort().reverse();
-    sendJson(res, 200, { root: MEETING_ROOT, sessions: dirs.slice(0, 50) });
+    const entries = readdirSync(MEETING_ROOT, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => {
+        const dir = path.join(MEETING_ROOT, d.name);
+        const txt = path.join(dir, "transcript.txt");
+        let chars = 0;
+        try { chars = existsSync(txt) ? statSync(txt).size : 0; } catch { /* ignore */ }
+        return { name: d.name, dir, chars };
+      })
+      .filter((e) => e.chars > 0)
+      .sort((a, b) => (a.name < b.name ? 1 : -1));
+    sendJson(res, 200, { root: MEETING_ROOT, sessions: entries.slice(0, 30) });
   });
   register(`${BASE}/health`, async (req, res) => {
     sendJson(res, 200, {
@@ -367,8 +494,39 @@ export function apply(ctx) {
       state: S.state,
       device: S.device,
       engine: S.engine,
+      warm: WARM ? WARM.ready : false,
     });
   });
+
+  try {
+    ctx.webServer.register({
+      kind: "exact",
+      path: `${BASE}/import`,
+      handler: async (req, res) => {
+        try {
+          const name = decodeURIComponent(String(req.headers["x-filename"] || "audio.bin"));
+          mkdirSync(RECORDINGS, { recursive: true });
+          const tmp = path.join(RECORDINGS, `.tmp-${Date.now()}${path.extname(name) || ".bin"}`);
+          await pipeline(req, createWriteStream(tmp));
+          const engine = String(req.headers["x-engine"] || "whisper");
+          sendJson(res, 200, await importFile(tmp, name, engine));
+        } catch (error) {
+          sendJson(res, 400, { error: String(error?.message ?? error) });
+        }
+      },
+    });
+  } catch (error) {
+    ctx.logger?.warn?.(`[meeting] import route failed: ${String(error)}`);
+  }
+
+  // Warm the high-accuracy engine so the first Fun-ASR session does not wait ~60s.
+  if (process.env.MEETING_NO_PRELOAD !== "1" && existsSync(FUNASR_WORKER) && existsSync(FUNASR_MODEL)) {
+    try {
+      spawnWorker("funasr", true);
+    } catch (error) {
+      ctx.logger?.warn?.(`[meeting] funasr preload failed: ${String(error)}`);
+    }
+  }
 
   // ---------------------------------------------------------------- agent tools
   const listSessions = () => {

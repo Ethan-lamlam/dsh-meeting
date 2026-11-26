@@ -44,14 +44,17 @@ window.__ModuleLoader__.load({
       const [form, setForm] = React.useState(() => {
         try {
           const saved = JSON.parse(localStorage.getItem("dsh-meeting-form") || "{}");
-          return { project: saved.project || "", industry: saved.industry || "", people: saved.people || "", date: saved.date || "" };
+          return { project: saved.project || "", industry: saved.industry || "", people: saved.people || "", date: saved.date || "", dir: saved.dir || "" };
         } catch {
-          return { project: "", industry: "", people: "", date: "" };
+          return { project: "", industry: "", people: "", date: "", dir: "" };
         }
       });
       const [minutesBusy, setMinutesBusy] = React.useState(false);
       const [minutesError, setMinutesError] = React.useState("");
       const [minutesResult, setMinutesResult] = React.useState(null);
+      const [importing, setImporting] = React.useState(false);
+      const [sessions, setSessions] = React.useState([]);
+      const fileRef = React.useRef(null);
       const [error, setError] = React.useState("");
       const listRef = React.useRef(null);
 
@@ -102,6 +105,53 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         try { localStorage.setItem("dsh-meeting-form", JSON.stringify(form)); } catch { /* ignore */ }
       }, [form]);
+
+      const pauseToggle = async () => {
+        try {
+          const res = await fetch(`${API}/pause`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ paused: !status.paused }),
+          });
+          setStatus(await readJson(res));
+        } catch (e) {
+          setError(String((e && e.message) || e));
+        }
+      };
+
+      const handleImport = async (event) => {
+        const file = event.target.files && event.target.files[0];
+        event.target.value = "";
+        if (!file) return;
+        setImporting(true);
+        setError("");
+        try {
+          const res = await fetch(`${API}/import`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/octet-stream",
+              "x-filename": encodeURIComponent(file.name),
+              "x-engine": engine,
+            },
+            body: file,
+          });
+          const data = await readJson(res);
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          setStatus(data);
+        } catch (e) {
+          setError(String((e && e.message) || e));
+        } finally {
+          setImporting(false);
+        }
+      };
+
+      React.useEffect(() => {
+        if (!showForm) return;
+        fetch(`${API}/sessions`)
+          .then(readJson)
+          .then((d) => setSessions(d.sessions || []))
+          .catch(() => {});
+      }, [showForm]);
 
       const submitMinutes = async () => {
         if (minutesBusy || !form.project.trim()) return;
@@ -163,17 +213,24 @@ window.__ModuleLoader__.load({
         },
           h("span", {
             style: { color: recording ? "#d64545" : "var(--dsw-alias-label-secondary, #888)", fontWeight: 600, minWidth: "64px" },
-          }, recording ? `● ${clock(status.elapsed)}` : status.state === "done" ? "已完成" : status.state === "error" ? "出错" : "待机"),
+          }, recording ? `● ${clock(status.elapsed)}` : status.state === "importing" ? "导入转写中…" : status.state === "done" ? "已完成" : status.state === "error" ? "出错" : "待机"),
           h("span", { style: { color: "var(--dsw-alias-label-tertiary, #999)" } },
             status.device ? `ASR ${status.device}` : ""),
           h("span", { style: { flex: 1 } }),
           recording
-            ? btn("停止", () => act("stop"), { danger: true, disabled: stopping })
+            ? h(React.Fragment, null,
+                btn(status.paused ? "继续" : "暂停", pauseToggle, { disabled: stopping }),
+                btn("停止", () => act("stop"), { danger: true, disabled: stopping }),
+              )
             : h(React.Fragment, null,
-                btn("开始录音", () => act("start"), { primary: true, disabled: starting || stopping }),
+                btn("开始录音", () => act("start"), { primary: true, disabled: starting || stopping || importing }),
+                btn(importing ? "导入中…" : "导入录音", () => fileRef.current && fileRef.current.click(), { disabled: importing || starting || stopping }),
                 btn("生成纪要", () => setShowForm((v) => !v), { disabled: minutesBusy }),
               ),
         ),
+
+        // hidden import picker
+        h("input", { ref: fileRef, type: "file", accept: "audio/*,video/mp4,.m4a,.mp3,.wav,.flac,.ogg", style: { display: "none" }, onChange: handleImport }),
 
         // source selector
         h("div", { style: { display: "flex", gap: "6px", padding: "6px 8px", alignItems: "center" } },
@@ -214,6 +271,10 @@ window.__ModuleLoader__.load({
 
         showForm
           ? h("div", { style: { display: "flex", flexDirection: "column", gap: "6px", padding: "6px 8px", borderBottom: "1px solid var(--dsw-alias-border-secondary, rgba(127,127,127,0.2))" } },
+              h("select", { value: form.dir || "", onChange: (e) => setForm({ ...form, dir: e.target.value }), style: inputStyle },
+                h("option", { value: "" }, "最近一次录音"),
+                sessions.map((s) => h("option", { key: s.dir, value: s.dir }, s.name)),
+              ),
               h("input", { placeholder: "项目名称（必填）", value: form.project, onChange: (e) => setForm({ ...form, project: e.target.value }), style: inputStyle }),
               h("input", { placeholder: "行业（可空）", value: form.industry, onChange: (e) => setForm({ ...form, industry: e.target.value }), style: inputStyle }),
               h("input", { placeholder: "交流人（可空，用、分隔）", value: form.people, onChange: (e) => setForm({ ...form, people: e.target.value }), style: inputStyle }),

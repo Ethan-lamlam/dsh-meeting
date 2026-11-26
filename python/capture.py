@@ -1,8 +1,8 @@
-"""Dual-track meeting capture for dsh-meeting (VAD-segmented).
+"""Dual-track meeting capture for dsh-meeting (VAD-segmented, pausable).
 
 Records microphone and system loopback (WASAPI) as 16 kHz mono WAV
-utterances cut on speech pauses (WebRTC VAD), so the host can transcribe
-each utterance as it lands without splitting words.
+utterances cut on speech pauses (WebRTC VAD). While <dir>/.pause exists the
+capture drops audio and flushes any in-progress utterance.
 
 Layout:
   <dir>/mic/<start-seconds>.wav
@@ -46,11 +46,12 @@ def write_wav(path, samples):
 
 
 class Segmenter:
-    def __init__(self, out_dir, track):
+    def __init__(self, out_dir, track, paused):
         import webrtcvad
 
         self.out_dir = out_dir
         self.track = track
+        self.paused = paused
         self.vad = webrtcvad.Vad(2)
         self.pending = np.zeros(0, dtype=np.float32)
         self.pre = []
@@ -60,10 +61,12 @@ class Segmenter:
         self.speech = 0
         self.silence = 0
         self.sample_pos = 0
-        self.n = 0
         os.makedirs(out_dir, exist_ok=True)
 
     def feed(self, samples):
+        if self.paused.is_set():
+            self._discard()
+            return
         self.pending = np.concatenate([self.pending, np.asarray(samples, dtype=np.float32).reshape(-1)])
         while len(self.pending) >= FRAME:
             frame = self.pending[:FRAME]
@@ -100,6 +103,16 @@ class Segmenter:
                 if len(self.utt) * FRAME / SR >= MAX_UTT:
                     self.flush()
 
+    def _discard(self):
+        self.pending = np.zeros(0, dtype=np.float32)
+        self.pre = []
+        if self.state == "speech":
+            self.flush()
+        else:
+            self.state = "idle"
+            self.speech = 0
+            self.silence = 0
+
     def flush(self):
         samples = np.concatenate(self.utt) if self.utt else np.zeros(0, dtype=np.float32)
         start = self.utt_start
@@ -113,25 +126,30 @@ class Segmenter:
         name = f"{start:010.3f}.wav"
         try:
             write_wav(os.path.join(self.out_dir, name), samples)
-            self.n += 1
             emit(event="chunk", track=self.track, file=name, offset=round(start, 3), seconds=round(len(samples) / SR, 2))
         except Exception as exc:  # noqa: BLE001
             emit(event="error", track=self.track, error=str(exc))
+
+    def flush_all(self):
+        self._discard()
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", required=True)
     ap.add_argument("--stop-file", required=True)
+    ap.add_argument("--pause-file", default="")
     ap.add_argument("--source", default="both", choices=["both", "mic", "system"])
     args = ap.parse_args()
 
     os.makedirs(args.dir, exist_ok=True)
     if os.path.exists(args.stop_file):
         os.remove(args.stop_file)
+    pause_file = args.pause_file or os.path.join(args.dir, ".pause")
 
     started_wall = time.time()
     meta = {"startedAt": time.strftime("%Y-%m-%dT%H:%M:%S"), "sampleRate": SR, "vad": "webrtc", "tracks": []}
+    paused = threading.Event()
     writers = {}
     stop = threading.Event()
     threads = []
@@ -165,13 +183,13 @@ def main() -> int:
             emit(event="error", track="system", error=str(exc))
 
     if args.source in ("both", "mic"):
-        writers["mic"] = Segmenter(os.path.join(args.dir, "mic"), "mic")
+        writers["mic"] = Segmenter(os.path.join(args.dir, "mic"), "mic", paused)
         meta["tracks"].append("mic")
         t = threading.Thread(target=mic_loop, daemon=True)
         t.start()
         threads.append(t)
     if args.source in ("both", "system"):
-        writers["system"] = Segmenter(os.path.join(args.dir, "system"), "system")
+        writers["system"] = Segmenter(os.path.join(args.dir, "system"), "system", paused)
         meta["tracks"].append("system")
         t = threading.Thread(target=system_loop, daemon=True)
         t.start()
@@ -184,15 +202,25 @@ def main() -> int:
     while not stop.is_set():
         if os.path.exists(args.stop_file):
             break
+        want_pause = os.path.exists(pause_file)
+        if want_pause and not paused.is_set():
+            paused.set()
+            for w in writers.values():
+                w.flush_all()
+            emit(event="paused")
+        elif not want_pause and paused.is_set():
+            paused.clear()
+            emit(event="resumed")
         if time.time() - started_wall > 4 * 3600:
             emit(event="timeout")
             break
         time.sleep(0.2)
 
     stop.set()
+    paused.set()
     time.sleep(0.4)
     for w in writers.values():
-        w.flush()
+        w.flush_all()
     emit(event="stopped", seconds=round(time.time() - started_wall, 1))
     return 0
 
