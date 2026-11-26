@@ -10,20 +10,22 @@ import { promises as fs, existsSync, mkdirSync, readFileSync, readdirSync, statS
 import { spawn } from "node:child_process";
 import path from "node:path";
 import readline from "node:readline";
+import { fileURLToPath } from "node:url";
 
 export const name = "meeting";
 export const inject = ["webServer"];
 
 const BASE = "/meeting/api";
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PY = "D:\\Zihan\\VoiceNote\\venv\\Scripts\\python.exe";
-const CAPTURE = "D:\\Zihan\\VoiceNote\\meeting\\capture.py";
-const WORKER = "D:\\Zihan\\VoiceNote\\meeting\\asr_worker.py";
-const FUNASR_WORKER = "D:\\Zihan\\VoiceNote\\meeting\\funasr_worker.py";
+const CAPTURE = path.join(HERE, "python", "capture.py");
+const WORKER = path.join(HERE, "python", "asr_worker.py");
+const FUNASR_WORKER = path.join(HERE, "python", "funasr_worker.py");
 const MODEL = "D:\\Zihan\\VoiceNote\\models\\large-v3";
 const FUNASR_MODEL = "D:\\Zihan\\VoiceNote\\models\\Fun-ASR-Nano-2512";
-const DIARIZE = "D:\\Zihan\\VoiceNote\\meeting\\diarize.py";
+const DIARIZE = path.join(HERE, "python", "diarize.py");
 const EMBED_MODEL = "D:\\Zihan\\VoiceNote\\models\\campplus_zh.onnx";
-const MINUTES = "D:\\Zihan\\VoiceNote\\meeting\\minutes.py";
+const MINUTES = path.join(HERE, "python", "minutes.py");
 const MEETING_HOME = "D:\\Zihan\\2026项目文件\\Meeting";
 const RECORDINGS = path.join(MEETING_HOME, "_录音");
 const MEETING_ROOT = "D:\\Zihan\\2026项目文件\\Meeting\\_录音";
@@ -172,6 +174,7 @@ function runMinutes(body, dirOverride) {
     const args = [MINUTES, "--dir", sessionDir, "--project", body.project || "未命名", "--root", MEETING_HOME];
     if (body.industry) args.push("--industry", body.industry);
     if (body.people) args.push("--people", body.people);
+    if (body.date) args.push("--date", body.date);
     const child = spawn(PY, args, { env: ENV, windowsHide: true });
     let out = "";
     let err = "";
@@ -341,6 +344,12 @@ export function apply(ctx) {
   register(`${BASE}/minutes`, async (req, res, body) => {
     const result = await runMinutes(body, body.dir);
     sendJson(res, 200, result);
+  });
+  register(`${BASE}/reveal`, async (req, res, body) => {
+    const target = body && body.dir ? String(body.dir) : "";
+    if (!target.startsWith(MEETING_HOME)) throw new Error("path outside Meeting home");
+    spawn("explorer", [target], { windowsHide: true, detached: true }).unref();
+    sendJson(res, 200, { ok: true });
   });
   register(`${BASE}/sessions`, async (req, res) => {
     mkdirSync(MEETING_ROOT, { recursive: true });

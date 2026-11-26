@@ -41,7 +41,14 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(false);
       const [copied, setCopied] = React.useState(false);
       const [showForm, setShowForm] = React.useState(false);
-      const [form, setForm] = React.useState({ project: "", industry: "", people: "" });
+      const [form, setForm] = React.useState(() => {
+        try {
+          const saved = JSON.parse(localStorage.getItem("dsh-meeting-form") || "{}");
+          return { project: saved.project || "", industry: saved.industry || "", people: saved.people || "", date: saved.date || "" };
+        } catch {
+          return { project: "", industry: "", people: "", date: "" };
+        }
+      });
       const [minutesBusy, setMinutesBusy] = React.useState(false);
       const [minutesError, setMinutesError] = React.useState("");
       const [minutesResult, setMinutesResult] = React.useState(null);
@@ -91,6 +98,10 @@ window.__ModuleLoader__.load({
           setBusy(false);
         }
       };
+
+      React.useEffect(() => {
+        try { localStorage.setItem("dsh-meeting-form", JSON.stringify(form)); } catch { /* ignore */ }
+      }, [form]);
 
       const submitMinutes = async () => {
         if (minutesBusy || !form.project.trim()) return;
@@ -206,6 +217,7 @@ window.__ModuleLoader__.load({
               h("input", { placeholder: "项目名称（必填）", value: form.project, onChange: (e) => setForm({ ...form, project: e.target.value }), style: inputStyle }),
               h("input", { placeholder: "行业（可空）", value: form.industry, onChange: (e) => setForm({ ...form, industry: e.target.value }), style: inputStyle }),
               h("input", { placeholder: "交流人（可空，用、分隔）", value: form.people, onChange: (e) => setForm({ ...form, people: e.target.value }), style: inputStyle }),
+              h("input", { type: "date", value: form.date, onChange: (e) => setForm({ ...form, date: e.target.value }), style: inputStyle, title: "会议日期，默认今天" }),
               h("div", { style: { display: "flex", alignItems: "center", gap: "6px" } },
                 h("button", {
                   type: "button",
@@ -220,8 +232,13 @@ window.__ModuleLoader__.load({
                 minutesError ? h("span", { style: { color: "#d64545", fontSize: "11px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, minutesError) : null,
               ),
               minutesResult
-                ? h("div", { style: { fontSize: "11px", color: "var(--dsw-alias-label-secondary, #888)", wordBreak: "break-all" } },
-                    "已生成：" + minutesResult.dir + "（" + minutesResult.qa + " / " + minutesResult.struct + "）")
+                ? h("div", { style: { fontSize: "11px", color: "var(--dsw-alias-label-secondary, #888)", wordBreak: "break-all", display: "flex", gap: "6px", alignItems: "center" } },
+                    h("span", { style: { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" } }, "已生成：" + minutesResult.dir),
+                    h("button", {
+                      type: "button",
+                      onClick: () => { fetch(`${API}/reveal`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ dir: minutesResult.dir }) }).catch(() => {}); },
+                      style: { border: "1px solid var(--dsw-alias-border-secondary, rgba(127,127,127,0.3))", background: "transparent", color: "inherit", borderRadius: "6px", padding: "0 6px", height: "20px", font: "inherit", fontSize: "11px", cursor: "pointer", flexShrink: 0 },
+                    }, "打开文件夹"))
                 : null,
             )
           : null,
