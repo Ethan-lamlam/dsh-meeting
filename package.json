@@ -1,6 +1,6 @@
 {
   "name": "dsh-meeting-local",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Local meeting recorder and near-real-time transcript for DeepSeek Harness: dual-track capture, faster-whisper / Fun-ASR, speaker clustering, two-page minutes.",
   "type": "module",
   "main": "index.js",

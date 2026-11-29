@@ -6,7 +6,7 @@
  * D:\Zihan\2026项目文件\Meeting\_录音\<时间>\ by the host half.
  */
 window.__ModuleLoader__.load({
-  id: "dsh-meeting",
+  id: "dsh-meeting-local",
   factory: (require) => {
     const React = require("react");
     const h = React.createElement;
