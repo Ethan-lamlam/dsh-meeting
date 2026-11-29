@@ -385,42 +385,8 @@ window.__ModuleLoader__.load({
         console.error("[meeting] pane registration failed:", error);
       }
 
-      const open = () => {
-        if (ready) {
-          try {
-            ctx.sidebarRight.openTab(TAB_KIND, { params: {} });
-            return;
-          } catch (error) {
-            console.error("[meeting] openTab failed:", error);
-          }
-        }
-        try {
-          ctx.sidebarRight.openTab("guide");
-        } catch { /* ignore */ }
-      };
-
-      try {
-        ctx.slots.inject("sidebar.footer.action", () =>
-          ctx.slots.register(
-            { name: "sidebar.footer.action", id: "meeting-button", order: 9, label: "会议" },
-            ({ wide }) => h("button", {
-              type: "button",
-              title: "会议录音与实时转写",
-              onClick: open,
-              style: {
-                display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "4px",
-                height: "26px", minWidth: wide ? "0" : "26px", padding: wide ? "0 8px" : "0 5px",
-                borderRadius: "8px",
-                border: "1px solid var(--dsw-alias-border-secondary, rgba(127,127,127,0.28))",
-                background: "transparent", color: "inherit", font: "inherit", fontSize: "12px",
-                cursor: "pointer", whiteSpace: "nowrap", flexShrink: 0,
-              },
-            }, wide ? "🎧 会议" : "🎧"),
-          ),
-        );
-      } catch (error) {
-        console.error("[meeting] footer registration failed:", error);
-      }
+      // The sidebar footer entry is rendered by the notes plugin so that
+      // 笔记 / 会议 can be stacked vertically; this plugin only registers the tab.
     }
 
     return { apply, inject };
