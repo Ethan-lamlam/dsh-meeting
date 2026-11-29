@@ -163,7 +163,7 @@ def main() -> int:
         print(json.dumps({"event": "error", "error": "transcript too short"}, ensure_ascii=False))
         return 1
 
-    css_path = r"C:\Users\Ethan\.codex\skills\meeting-skill\assets\minutes.css"
+    css_path = os.environ.get("MEETING_CSS") or r"C:\Users\Ethan\.codex\skills\meeting-skill\assets\minutes.css"
     css = open(css_path, "r", encoding="utf-8").read() if os.path.exists(css_path) else CSS_FALLBACK
 
     key = load_key()

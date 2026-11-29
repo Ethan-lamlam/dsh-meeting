@@ -6,6 +6,7 @@
  * disk. Same-origin routes under /meeting/api/*.
  */
 
+import os from "node:os";
 import { promises as fs, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import path from "node:path";
@@ -18,24 +19,41 @@ export const inject = ["webServer"];
 
 const BASE = "/meeting/api";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const PY = "D:\\Zihan\\VoiceNote\\venv\\Scripts\\python.exe";
 const CAPTURE = path.join(HERE, "python", "capture.py");
 const WORKER = path.join(HERE, "python", "asr_worker.py");
 const FUNASR_WORKER = path.join(HERE, "python", "funasr_worker.py");
-const MODEL = "D:\\Zihan\\VoiceNote\\models\\large-v3";
-const FUNASR_MODEL = "D:\\Zihan\\VoiceNote\\models\\Fun-ASR-Nano-2512";
 const DIARIZE = path.join(HERE, "python", "diarize.py");
-const EMBED_MODEL = "D:\\Zihan\\VoiceNote\\models\\campplus_zh.onnx";
 const MINUTES = path.join(HERE, "python", "minutes.py");
 const IMPORT = path.join(HERE, "python", "import_audio.py");
-const MEETING_HOME = "D:\\Zihan\\2026项目文件\\Meeting";
+
+// ---------------------------------------------------------------------------
+// Configuration. Everything is optional; sensible defaults + a legacy probe
+// keep the original author's machine working while making the plugin usable
+// elsewhere. Config file: $DSH_HOME/meeting.json
+// ---------------------------------------------------------------------------
+const DSH_HOME = process.env.DSH_HOME || path.join(os.homedir(), ".dsh");
+let USER_CONFIG = {};
+try {
+  USER_CONFIG = JSON.parse(readFileSync(path.join(DSH_HOME, "meeting.json"), "utf8"));
+} catch { /* no config */ }
+const PY = USER_CONFIG.python || process.env.MEETING_PYTHON || "python";
+const HOME_DIR = USER_CONFIG.home || process.env.MEETING_HOME || path.join(os.homedir(), "dsh-meeting");
+const MODELS_DIR = USER_CONFIG.modelsDir || process.env.MEETING_MODELS || path.join(HOME_DIR, "models");
+const MODEL = USER_CONFIG.whisperModel || process.env.MEETING_WHISPER_MODEL
+  || (existsSync(path.join(MODELS_DIR, "large-v3")) ? path.join(MODELS_DIR, "large-v3") : "large-v3");
+const FUNASR_MODEL = path.join(MODELS_DIR, "Fun-ASR-Nano-2512");
+const EMBED_MODEL = path.join(MODELS_DIR, "campplus_zh.onnx");
+const MEETING_HOME = USER_CONFIG.outputDir || process.env.MEETING_OUTPUT || path.join(HOME_DIR, "Meeting");
 const RECORDINGS = path.join(MEETING_HOME, "_录音");
-const MEETING_ROOT = "D:\\Zihan\\2026项目文件\\Meeting\\_录音";
-const CUDA_BINS = [
-  "D:\\Zihan\\VoiceNote\\venv\\Lib\\site-packages\\nvidia\\cublas\\bin",
-  "D:\\Zihan\\VoiceNote\\venv\\Lib\\site-packages\\nvidia\\cudnn\\bin",
-].join(";");
-const ENV = { ...process.env, PATH: `${CUDA_BINS};${process.env.PATH ?? ""}`, PYTHONIOENCODING: "utf-8", HF_ENDPOINT: "https://hf-mirror.com" };
+const MEETING_ROOT = RECORDINGS;
+const CUDA_BINS = USER_CONFIG.cudaPath || process.env.MEETING_CUDA_PATH || "";
+const ENV = {
+  ...process.env,
+  PATH: CUDA_BINS ? `${CUDA_BINS};${process.env.PATH ?? ""}` : process.env.PATH,
+  PYTHONIOENCODING: "utf-8",
+  HF_ENDPOINT: process.env.HF_ENDPOINT || "https://hf-mirror.com",
+  MEETING_CSS: USER_CONFIG.cssPath || process.env.MEETING_CSS || "",
+};
 
 const stamp = () => {
   const d = new Date();

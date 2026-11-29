@@ -1,7 +1,7 @@
 {
-  "name": "dsh-meeting",
-  "version": "0.1.0",
-  "description": "Local meeting recorder + near-real-time transcription for DeepSeek Harness: dual-track capture (mic + system loopback), faster-whisper, no cloud.",
+  "name": "dsh-meeting-local",
+  "version": "0.2.0",
+  "description": "Local meeting recorder and near-real-time transcript for DeepSeek Harness: dual-track capture, faster-whisper / Fun-ASR, speaker clustering, two-page minutes.",
   "type": "module",
   "main": "index.js",
   "exports": {
@@ -26,8 +26,31 @@
     "index.js",
     "client.js",
     "cordis.patch.yml",
+    "python",
+    "scripts",
+    "requirements.txt",
     "README.md",
     "LICENSE"
   ],
-  "license": "MIT"
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "meeting",
+    "speech-to-text",
+    "faster-whisper",
+    "speaker-diarization"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ethan-lamlam/dsh-meeting.git"
+  },
+  "homepage": "https://github.com/Ethan-lamlam/dsh-meeting#readme",
+  "bugs": {
+    "url": "https://github.com/Ethan-lamlam/dsh-meeting/issues"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "author": "Ethan-lamlam"
 }
